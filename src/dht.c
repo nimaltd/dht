@@ -22,6 +22,7 @@
 */
 
 #include "dht.h"
+#include <stddef.h>
 #include "osal.h"
 
 /*

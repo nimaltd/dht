@@ -24,7 +24,6 @@
  * ****************************************************************************************************
 */
 
-#include <stdbool.h>
 #include <stdint.h>
 
 #include "dht_version.h"
@@ -58,9 +57,9 @@ typedef enum
  */
 typedef enum
 {
-    DHT_ERR_NONE      = 0, /**< Done, or from dht_read_nb(), started.                       */
+    DHT_ERR_NONE      = 0, /**< Done: the values are new.                                   */
     DHT_ERR_INVALID   = 1, /**< No init, or a type that is not a dht_type_t.                */
-    DHT_ERR_BUSY      = 2, /**< A dht_read_nb() job still runs on this handle.              */
+    DHT_ERR_BUSY      = 2, /**< The read goes on: call dht_read_nb() again.                 */
     DHT_ERR_NO_DEVICE = 3, /**< The sensor does not answer, or dht_irq() is never called.   */
     DHT_ERR_DATA      = 4, /**< An answer came, damaged: edges missing or a wrong checksum. */
 
@@ -76,7 +75,7 @@ typedef struct
     GPIO_TypeDef      *port;        /**< The pin's port.                                      */
     uint16_t          pin;          /**< The pin, a GPIO_PIN_ value.                          */
     uint8_t           type;         /**< A dht_type_t.                                        */
-    __IO uint8_t      step;         /**< What dht_process() does next.                        */
+    __IO uint8_t      step;         /**< Where the read is.                                   */
     uint32_t          start;        /**< The HAL_GetTick() the step began at.                 */
     uint32_t          last;         /**< The HAL_GetTick() the last read began at.            */
     __IO uint64_t     bits;         /**< The bits as they come, the last 40 are the answer.   */
@@ -112,21 +111,9 @@ dht_err_t dht_read(dht_t *handle);
 
 /*****************************************************************************************************/
 /**
- * @brief dht_read() as a job. Returns at once, and dht_process() does the rest.
+ * @brief Read the sensor a step at a time: DHT_ERR_BUSY until it is done. Call it on every pass.
  */
 dht_err_t dht_read_nb(dht_t *handle);
-
-/*****************************************************************************************************/
-/**
- * @brief Move the job on and say whether it still runs. Returns at once.
- */
-bool dht_process(dht_t *handle);
-
-/*****************************************************************************************************/
-/**
- * @brief Wait until the job has ended, and say how it ended.
- */
-dht_err_t dht_wait(dht_t *handle);
 
 /*****************************************************************************************************/
 /**

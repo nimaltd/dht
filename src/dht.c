@@ -73,6 +73,7 @@ typedef enum
  * ****************************************************************************************************
 */
 
+static void      dht_step(dht_t *handle);
 static void      dht_pin(const dht_t *handle, uint32_t mode);
 static dht_err_t dht_decode(dht_t *handle);
 
@@ -142,10 +143,6 @@ dht_err_t dht_init(dht_t *handle, TIM_HandleTypeDef *htim, GPIO_TypeDef *port, u
 /**
  * @brief Read the sensor into temperature and humidity. Not from an interrupt.
  *
- * The first read waits for the sensor's rest after power up, each one after the
- * rest after the read before: 1 s for a DHT11, 2 s for the others. A read itself
- * takes 6 to 25 ms.
- *
  * @param[in,out] handle  Handle from dht_init().
  * @return DHT_ERR_NONE, or the DHT_ERR_ value that says what went wrong.
  */
@@ -153,11 +150,13 @@ dht_err_t dht_read(dht_t *handle)
 {
     dht_err_t err = dht_read_nb(handle);
 
-    /* Only a job this call started is waited for. One refused with BUSY is
-       someone else's, and its result is not this call's. */
-    if (err == DHT_ERR_NONE)
+    /* The sensor's rest, up to 2 s from the read before or from power up, and
+       the read itself, 6 to 25 ms, pass here. With an RTOS the other threads
+       run meanwhile. */
+    while (err == DHT_ERR_BUSY)
     {
-        err = dht_wait(handle);
+        osal_pause();
+        err = dht_read_nb(handle);
     }
 
     return err;
@@ -165,10 +164,11 @@ dht_err_t dht_read(dht_t *handle)
 
 /*****************************************************************************************************/
 /**
- * @brief dht_read() as a job. Returns at once, and dht_process() does the rest.
+ * @brief Read the sensor a step at a time. Call it on every pass of the loop. Not from an interrupt.
  *
  * @param[in,out] handle  Handle from dht_init().
- * @return DHT_ERR_NONE once started, or the DHT_ERR_ value that says what went wrong.
+ * @return DHT_ERR_BUSY while the read goes on, then DHT_ERR_NONE with new values, or the
+ *         DHT_ERR_ value that says what went wrong. The call after that starts the next read.
  */
 dht_err_t dht_read_nb(dht_t *handle)
 {
@@ -176,48 +176,75 @@ dht_err_t dht_read_nb(dht_t *handle)
 
     assert_param(handle != NULL);
 
-    /* Runs once. A check that fails breaks out to the one return at the end. */
-    do
+    if (handle->htim != NULL)
     {
-        if (handle->htim == NULL)
+        /* A call with no read under way starts one. */
+        if (handle->step == (uint8_t)DHT_STEP_IDLE)
         {
-            /* dht_wait() reports it too. */
-            handle->result = err;
-            break;
+            handle->step = (uint8_t)DHT_STEP_REST;
         }
 
-        if (handle->step != (uint8_t)DHT_STEP_IDLE)
-        {
-            err = DHT_ERR_BUSY;
-            break;
-        }
+        /* Called late, the line is held low longer. A DHT11 takes that, the
+           others up to 20 ms, so a loop that comes back less often than every
+           15 ms wants dht_read(). */
+        dht_step(handle);
 
-        handle->step = (uint8_t)DHT_STEP_REST;
-        err          = DHT_ERR_NONE;
-
-        /* Straight on, if the sensor has rested already. */
-        (void)dht_process(handle);
+        err = (handle->step == (uint8_t)DHT_STEP_IDLE) ? handle->result : DHT_ERR_BUSY;
     }
-    while (false);
 
     return err;
 }
 
 /*****************************************************************************************************/
 /**
- * @brief Move the job on and say whether it still runs. Returns at once. Not from an interrupt.
+ * @brief Hand on the pin's EXTI interrupt. Call it for each edge, from HAL_GPIO_EXTI_Callback().
  *
- * Called late, the line is held low longer. A DHT11 takes that, the others up to
- * 20 ms, so a loop that calls it less often than every 15 ms wants dht_read().
+ * It reads the pin to know which edge it was, so it must run within 20 us of the
+ * edge: give the EXTI a priority no long interrupt can hold off.
  *
  * @param[in,out] handle  Handle from dht_init().
- * @return true while the job runs, false once it has ended or when none runs.
  */
-bool dht_process(dht_t *handle)
+void dht_irq(dht_t *handle)
+{
+    assert_param(handle != NULL);
+
+    /* Edges outside an answer are the library's own, or noise. */
+    if ((handle->step == (uint8_t)DHT_STEP_RECEIVE) && (handle->falls < DHT_FALLS))
+    {
+        uint16_t now = (uint16_t)handle->htim->Instance->CNT;
+
+        if (HAL_GPIO_ReadPin(handle->port, handle->pin) == GPIO_PIN_SET)
+        {
+            handle->low  = (uint16_t)(now - handle->fall);
+            handle->rise = now;
+        }
+        else
+        {
+            /* A bit is a low of 50 us, then a high of 26 for a 0 or 70 for a 1:
+               a high longer than its low is a 1, whatever the timer's clock. */
+            handle->bits  = (handle->bits << 1U) |
+                            (((uint16_t)(now - handle->rise) > handle->low) ? 1U : 0U);
+            handle->fall  = now;
+            handle->falls = handle->falls + 1U;
+        }
+    }
+}
+
+/*
+ * ****************************************************************************************************
+ * Private function implementations
+ * ****************************************************************************************************
+*/
+
+/*****************************************************************************************************/
+/**
+ * @brief Move the read on as far as the time and the answer allow. Returns at once.
+ *
+ * @param[in,out] handle  The sensor, with a read under way.
+ */
+static void dht_step(dht_t *handle)
 {
     uint32_t now = HAL_GetTick();
-
-    assert_param(handle != NULL);
 
     switch ((dht_step_t)handle->step)
     {
@@ -274,69 +301,7 @@ bool dht_process(dht_t *handle)
             /* No job. */
             break;
     }
-
-    return (handle->step != (uint8_t)DHT_STEP_IDLE);
 }
-
-/*****************************************************************************************************/
-/**
- * @brief Wait until the job has ended, and say how it ended. Not from an interrupt.
- *
- * @param[in,out] handle  Handle from dht_init().
- * @return How the last job ended, as dht_read() would have returned it.
- */
-dht_err_t dht_wait(dht_t *handle)
-{
-    assert_param(handle != NULL);
-
-    while (dht_process(handle))
-    {
-        osal_pause();
-    }
-
-    return handle->result;
-}
-
-/*****************************************************************************************************/
-/**
- * @brief Hand on the pin's EXTI interrupt. Call it for each edge, from HAL_GPIO_EXTI_Callback().
- *
- * It reads the pin to know which edge it was, so it must run within 20 us of the
- * edge: give the EXTI a priority no long interrupt can hold off.
- *
- * @param[in,out] handle  Handle from dht_init().
- */
-void dht_irq(dht_t *handle)
-{
-    assert_param(handle != NULL);
-
-    /* Edges outside an answer are the library's own, or noise. */
-    if ((handle->step == (uint8_t)DHT_STEP_RECEIVE) && (handle->falls < DHT_FALLS))
-    {
-        uint16_t now = (uint16_t)handle->htim->Instance->CNT;
-
-        if (HAL_GPIO_ReadPin(handle->port, handle->pin) == GPIO_PIN_SET)
-        {
-            handle->low  = (uint16_t)(now - handle->fall);
-            handle->rise = now;
-        }
-        else
-        {
-            /* A bit is a low of 50 us, then a high of 26 for a 0 or 70 for a 1:
-               a high longer than its low is a 1, whatever the timer's clock. */
-            handle->bits  = (handle->bits << 1U) |
-                            (((uint16_t)(now - handle->rise) > handle->low) ? 1U : 0U);
-            handle->fall  = now;
-            handle->falls = handle->falls + 1U;
-        }
-    }
-}
-
-/*
- * ****************************************************************************************************
- * Private function implementations
- * ****************************************************************************************************
-*/
 
 /*****************************************************************************************************/
 /**

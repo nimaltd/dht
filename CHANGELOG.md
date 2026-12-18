@@ -16,9 +16,10 @@ Written anew. The [README](README.md) lists every old call with its new one, und
 - **The sensor's rest is kept by the library**: 1 second between two reads of a
   DHT11, 2 of the others, and the same after power up. A read that comes too soon
   waits for it.
-- **`dht_read_nb()` reads in the background**, with `dht_process()` and `dht_wait()`,
-  and `dht_read()` waits through osal, so with an RTOS the other threads run. The
-  RTOS is set in `osal_config.h`, and `dhtConf.h` is gone.
+- **`dht_read_nb()` reads a step at a time**: called on every pass of the loop, it
+  returns `DHT_ERR_BUSY` until the read is done, then the result, and the call after
+  starts the next read. `dht_read()` waits through osal, so with an RTOS the other
+  threads run. The RTOS is set in `osal_config.h`, and `dhtConf.h` is gone.
 - **Two types, by how the sensor talks.** `DHT_TYPE_DHT22` is for the DHT22, DHT21,
   AM2301, AM2302 and AM2305, and `DHT_TYPE_DHT11` for the DHT11.
 - The values are whole numbers in hundredths, `temperature` and `humidity`, and not

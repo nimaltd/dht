@@ -13,7 +13,7 @@ One pin and one timer, read with one call, and every answer checked before you g
 ## ✨ What you get
 
 - `dht_read()` wakes the sensor, takes its answer and checks it. `dht_read_nb()` does
-  it in the background of your main loop
+  it a step at a time, called on every pass of your main loop
 - DHT11, DHT22, DHT21, AM2301, AM2302 and AM2305
 - The rest a sensor needs between two reads, 1 second for a DHT11 and 2 for the
   others, is kept for you, and so is the one after power up. A read that comes too
@@ -203,31 +203,26 @@ Pins of the same number on two ports, PA0 and PB0, share one EXTI line, and the 
 
 ### Without waiting
 
-`dht_read()` waits up to 2 seconds for the sensor's rest. `dht_read_nb()` starts the same thing and returns at once, and `dht_process()` moves it on from your main loop:
+`dht_read()` waits up to 2 seconds for the sensor's rest. `dht_read_nb()` does the same read a step at a time and returns at once. Call it on every pass of your main loop:
 
 ```c
-dht_read_nb(&room);
-
 while (1)
 {
-    if (!dht_process(&room))
-    {
-        if (dht_wait(&room) == DHT_ERR_NONE)
-        {
-            show(room.temperature, room.humidity);
-        }
+    dht_err_t err = dht_read_nb(&room);
 
-        dht_read_nb(&room);
+    if (err == DHT_ERR_NONE)
+    {
+        show(room.temperature, room.humidity);
     }
 
     /* The rest of your program. */
 }
 ```
 
-- `dht_process()` returns at once: `true` while the job runs, `false` once it has ended
-- `dht_wait()` waits until it has ended, and returns how it ended. Called once `dht_process()` has said `false`, it returns at once
+- `DHT_ERR_BUSY` while the read goes on, then `DHT_ERR_NONE` with new values, or the error that ended it
+- The call after that starts the next read, which waits for the sensor's rest first. So the loop above reads every 2 seconds, or every second for a DHT11
 
-While the sensor rests and while its answer comes in, a late `dht_process()` only makes the job end later: the answer comes by interrupt. Once, though, the job holds the line low to wake the sensor, and lets it go on the next call after 1 ms, or 20 ms for a DHT11. A DHT22 that is held more than 20 ms does not answer, so call `dht_process()` at least every 15 ms. Until the job has ended, every other call on that handle gets `DHT_ERR_BUSY`.
+While the sensor rests and while its answer comes in, a late call only makes the read end later: the answer comes by interrupt. Once, though, the read holds the line low to wake the sensor, and lets it go on the next call after 1 ms, or 20 ms for a DHT11. A DHT22 that is held more than 20 ms does not answer, so call `dht_read_nb()` at least every 15 ms.
 
 ### With an RTOS
 
@@ -252,9 +247,7 @@ Start the RTOS first. With one set, call every function from a thread, `dht_init
 |---|---|
 | `dht_err_t dht_init(dht_t *handle, TIM_HandleTypeDef *htim, GPIO_TypeDef *port, uint16_t pin, dht_type_t type)` | Set up one sensor, and start the timer |
 | `dht_err_t dht_read(dht_t *handle)` | Read the sensor, after its rest, into `temperature` and `humidity` |
-| `dht_err_t dht_read_nb(dht_t *handle)` | The same as a job: start it and return at once |
-| `bool dht_process(dht_t *handle)` | Move the job on. `true` while it runs. Returns at once |
-| `dht_err_t dht_wait(dht_t *handle)` | Wait until the job has ended, and return how it ended |
+| `dht_err_t dht_read_nb(dht_t *handle)` | The same a step at a time: `DHT_ERR_BUSY` until done. Returns at once |
 | `void dht_irq(dht_t *handle)` | Hand on the pin's EXTI interrupt |
 
 What a `dht_t` holds for you to read:
@@ -267,9 +260,9 @@ What a `dht_t` holds for you to read:
 
 | Error | Means |
 |---|---|
-| `DHT_ERR_NONE` | Done, or from `dht_read_nb()`, started |
+| `DHT_ERR_NONE` | Done: the values are new |
 | `DHT_ERR_INVALID` | A handle that is not set up, or a type that is not one |
-| `DHT_ERR_BUSY` | A `dht_read_nb()` job still runs on this handle |
+| `DHT_ERR_BUSY` | The read goes on: call `dht_read_nb()` again |
 | `DHT_ERR_NO_DEVICE` | Not one edge came back: no sensor, no pull up, or `dht_irq()` is not called |
 | `DHT_ERR_DATA` | An answer came, damaged: edges missing, or a wrong checksum |
 
@@ -323,7 +316,7 @@ Three faults of version 2 may have shaped your code: a DHT22 set up as `DHT_Type
 
 ## 🛠️ Troubleshooting
 
-**`DHT_ERR_NO_DEVICE`.** No edge came back. Check the pull up on DATA, then that `HAL_GPIO_EXTI_Callback()` hands the pin on to `dht_irq()`, and that the EXTI line's interrupt is enabled in NVIC. On a family with a callback for each edge, both must call it. With `dht_read_nb()`, a DHT22 held low more than 20 ms does not answer either: call `dht_process()` more often.
+**`DHT_ERR_NO_DEVICE`.** No edge came back. Check the pull up on DATA, then that `HAL_GPIO_EXTI_Callback()` hands the pin on to `dht_irq()`, and that the EXTI line's interrupt is enabled in NVIC. On a family with a callback for each edge, both must call it. With `dht_read_nb()`, a DHT22 held low more than 20 ms does not answer either: call it more often.
 
 **`DHT_ERR_DATA` now and then.** Another interrupt held off `dht_irq()` for more than 20 us, so give the EXTI a higher priority. Or the wire is long for the pull up: try 4.7k, and 5 V for the sensor.
 

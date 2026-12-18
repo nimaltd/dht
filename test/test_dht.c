@@ -51,7 +51,7 @@
 #define TICK_CALLS_MAX      100000000UL
 
 /* Every argument that is a pointer, each tried with a NULL. */
-#define NULL_CALLS          8
+#define NULL_CALLS          6
 
 /*
  * ****************************************************************************************************
@@ -559,8 +559,6 @@ static void test_init_refuses_a_type_that_is_not_one(void)
 
     TEST_ASSERT_EQUAL(DHT_ERR_INVALID, dht_read(&sensor));
     TEST_ASSERT_EQUAL(DHT_ERR_INVALID, dht_read_nb(&sensor));
-    TEST_ASSERT_FALSE(dht_process(&sensor));
-    TEST_ASSERT_EQUAL(DHT_ERR_INVALID, dht_wait(&sensor));
     TEST_ASSERT_EQUAL_UINT32(0U, wakes);
 }
 
@@ -693,12 +691,12 @@ static void test_no_sensor(void)
 static void test_init_again_mid_job(void)
 {
     init_rested(DHT_TYPE_DHT22);
-    TEST_ASSERT_EQUAL(DHT_ERR_NONE, dht_read_nb(&sensor));
+    TEST_ASSERT_EQUAL(DHT_ERR_BUSY, dht_read_nb(&sensor));
     TEST_ASSERT_TRUE(host_low);
 
     TEST_ASSERT_EQUAL(DHT_ERR_NONE, dht_init(&sensor, &htim, &port, GPIO_PIN_5, DHT_TYPE_DHT22));
     TEST_ASSERT_FALSE(host_low);
-    TEST_ASSERT_FALSE(dht_process(&sensor));
+    TEST_ASSERT_EQUAL_UINT8(0U, sensor.step);
 
     /* The hold it cut short was too short, and the sensor did not answer it. */
     TEST_ASSERT_EQUAL_UINT32(1U, short_holds);
@@ -780,53 +778,77 @@ static void test_back_to_back(void)
 
 /*****************************************************************************************************/
 /**
- * @brief read_nb returns at once, process runs the job, and nothing else starts meanwhile.
+ * @brief read_nb returns at once, BUSY until the read is done, and the call after starts the next.
  */
-static void test_read_nb_is_a_job(void)
+static void test_read_nb_moves_the_read_on(void)
 {
-    uint64_t at;
+    uint64_t  at;
+    dht_err_t err;
+    uint32_t  calls = 0U;
 
     init_rested(DHT_TYPE_DHT22);
 
     at = now;
-    TEST_ASSERT_EQUAL(DHT_ERR_NONE, dht_read_nb(&sensor));
-    TEST_ASSERT_TRUE((now - at) < 100U);
-    TEST_ASSERT_TRUE(host_low);
-    TEST_ASSERT_TRUE(dht_process(&sensor));
-
-    /* Refused, at once, and the job goes on. */
-    at = now;
     TEST_ASSERT_EQUAL(DHT_ERR_BUSY, dht_read_nb(&sensor));
-    TEST_ASSERT_EQUAL(DHT_ERR_BUSY, dht_read(&sensor));
     TEST_ASSERT_TRUE((now - at) < 100U);
     TEST_ASSERT_TRUE(host_low);
     TEST_ASSERT_EQUAL_UINT32(0U, wakes);
 
-    while (dht_process(&sensor))
+    do
     {
         osal_pause();
+        calls++;
+        err = dht_read_nb(&sensor);
     }
+    while (err == DHT_ERR_BUSY);
 
-    TEST_ASSERT_EQUAL(DHT_ERR_NONE, sensor.result);
+    /* One read, ended once, and the values with it. */
+    TEST_ASSERT_EQUAL(DHT_ERR_NONE, err);
+    TEST_ASSERT_TRUE(calls > 1U);
     TEST_ASSERT_EQUAL_UINT16(6520U, sensor.humidity);
-    TEST_ASSERT_FALSE(dht_process(&sensor));
-    TEST_ASSERT_EQUAL(DHT_ERR_NONE, dht_wait(&sensor));
+    TEST_ASSERT_EQUAL_UINT32(1U, wakes);
+
+    /* The call after starts the next read, which waits for the sensor's rest. */
+    TEST_ASSERT_EQUAL(DHT_ERR_BUSY, dht_read_nb(&sensor));
+    TEST_ASSERT_FALSE(host_low);
+}
+
+/*****************************************************************************************************/
+/**
+ * @brief dht_read() during a read started by dht_read_nb() ends that read, and says how.
+ */
+static void test_read_ends_a_read_nb_under_way(void)
+{
+    init_rested(DHT_TYPE_DHT22);
+
+    TEST_ASSERT_EQUAL(DHT_ERR_BUSY, dht_read_nb(&sensor));
+    TEST_ASSERT_EQUAL(DHT_ERR_NONE, dht_read(&sensor));
+    TEST_ASSERT_EQUAL_UINT16(6520U, sensor.humidity);
     TEST_ASSERT_EQUAL_UINT32(1U, wakes);
 }
 
 /*****************************************************************************************************/
 /**
- * @brief A job started before the rest is over waits for it within the job.
+ * @brief A read started before the rest is over waits for it within the read.
  */
 static void test_read_nb_waits_for_the_rest(void)
 {
+    dht_err_t err;
+
     init_rested(DHT_TYPE_DHT22);
     TEST_ASSERT_EQUAL(DHT_ERR_NONE, dht_read(&sensor));
 
-    TEST_ASSERT_EQUAL(DHT_ERR_NONE, dht_read_nb(&sensor));
+    TEST_ASSERT_EQUAL(DHT_ERR_BUSY, dht_read_nb(&sensor));
     TEST_ASSERT_FALSE(host_low);
-    TEST_ASSERT_TRUE(dht_process(&sensor));
-    TEST_ASSERT_EQUAL(DHT_ERR_NONE, dht_wait(&sensor));
+
+    do
+    {
+        osal_pause();
+        err = dht_read_nb(&sensor);
+    }
+    while (err == DHT_ERR_BUSY);
+
+    TEST_ASSERT_EQUAL(DHT_ERR_NONE, err);
     TEST_ASSERT_EQUAL_UINT32(2U, wakes);
 }
 
@@ -836,16 +858,16 @@ static void test_read_nb_waits_for_the_rest(void)
  */
 static void test_a_slow_loop_holds_a_dht22_too_long(void)
 {
+    dht_err_t err;
+
     init_rested(DHT_TYPE_DHT22);
 
-    TEST_ASSERT_EQUAL(DHT_ERR_NONE, dht_read_nb(&sensor));
-
-    while (dht_process(&sensor))
+    while ((err = dht_read_nb(&sensor)) == DHT_ERR_BUSY)
     {
         now += 30U * MS;
     }
 
-    TEST_ASSERT_EQUAL(DHT_ERR_NO_DEVICE, sensor.result);
+    TEST_ASSERT_EQUAL(DHT_ERR_NO_DEVICE, err);
     TEST_ASSERT_EQUAL_UINT32(1U, long_holds);
     long_holds = 0U;
 }
@@ -893,9 +915,9 @@ static void test_a_glitch_after_the_answer(void)
     glitch = true;
     init_rested(DHT_TYPE_DHT22);
 
-    TEST_ASSERT_EQUAL(DHT_ERR_NONE, dht_read_nb(&sensor));
+    TEST_ASSERT_EQUAL(DHT_ERR_BUSY, dht_read_nb(&sensor));
     now += 3U * MS;
-    TEST_ASSERT_TRUE(dht_process(&sensor));
+    TEST_ASSERT_EQUAL(DHT_ERR_BUSY, dht_read_nb(&sensor));
     TEST_ASSERT_FALSE(host_low);
 
     /* The whole answer, 5 ms at most, and the noise after it, all before the
@@ -904,8 +926,7 @@ static void test_a_glitch_after_the_answer(void)
     fire_due();
     TEST_ASSERT_EQUAL_UINT32(2U + 84U + 2U, irqs);
 
-    TEST_ASSERT_FALSE(dht_process(&sensor));
-    TEST_ASSERT_EQUAL(DHT_ERR_NONE, sensor.result);
+    TEST_ASSERT_EQUAL(DHT_ERR_NONE, dht_read_nb(&sensor));
     TEST_ASSERT_EQUAL_UINT16(6520U, sensor.humidity);
     TEST_ASSERT_EQUAL_INT16(3510, sensor.temperature);
 }
@@ -967,8 +988,6 @@ static void test_null_pointers_are_caught_by_assert(void)
                 case 2: (void)dht_init(&sensor, &htim, NULL, GPIO_PIN_5, DHT_TYPE_DHT22); break;
                 case 3: (void)dht_read(NULL); break;
                 case 4: (void)dht_read_nb(NULL); break;
-                case 5: (void)dht_process(NULL); break;
-                case 6: (void)dht_wait(NULL); break;
                 default: dht_irq(NULL); break;
             }
 
@@ -1002,7 +1021,8 @@ int main(void)
     RUN_TEST(test_an_answer_cut_short);
     RUN_TEST(test_power_up);
     RUN_TEST(test_back_to_back);
-    RUN_TEST(test_read_nb_is_a_job);
+    RUN_TEST(test_read_nb_moves_the_read_on);
+    RUN_TEST(test_read_ends_a_read_nb_under_way);
     RUN_TEST(test_read_nb_waits_for_the_rest);
     RUN_TEST(test_a_slow_loop_holds_a_dht22_too_long);
     RUN_TEST(test_any_clock);

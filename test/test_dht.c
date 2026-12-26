@@ -531,7 +531,7 @@ static void test_init_starts_the_timer_and_listens(void)
     TEST_ASSERT_EQUAL_UINT32(GPIO_NOPULL, pin_pull);
     TEST_ASSERT_FALSE(host_low);
     TEST_ASSERT_EQUAL_UINT32(0U, wakes);
-    TEST_ASSERT_EQUAL(DHT_ERR_NONE, sensor.result);
+    TEST_ASSERT_EQUAL(DHT_ERR_NONE, sensor.data.result);
 }
 
 /*****************************************************************************************************/
@@ -551,7 +551,7 @@ static void test_init_refuses_a_type_that_is_not_one(void)
     {
         TEST_ASSERT_EQUAL(DHT_ERR_INVALID,
                           dht_init(&sensor, &htim, &port, GPIO_PIN_5, (dht_type_t)bad[i]));
-        TEST_ASSERT_NULL(sensor.htim);
+        TEST_ASSERT_NULL(sensor.priv.htim);
     }
 
     TEST_ASSERT_EQUAL_UINT32(47U, tim.PSC);
@@ -571,9 +571,9 @@ static void dht22_reads(void)
     init_rested(DHT_TYPE_DHT22);
 
     TEST_ASSERT_EQUAL(DHT_ERR_NONE, dht_read(&sensor));
-    TEST_ASSERT_EQUAL_UINT16(6520U, sensor.humidity);
-    TEST_ASSERT_EQUAL_INT16(3510, sensor.temperature);
-    TEST_ASSERT_EQUAL(DHT_ERR_NONE, sensor.result);
+    TEST_ASSERT_EQUAL_UINT16(6520U, sensor.data.humidity);
+    TEST_ASSERT_EQUAL_INT16(3510, sensor.data.temperature);
+    TEST_ASSERT_EQUAL(DHT_ERR_NONE, sensor.data.result);
     TEST_ASSERT_EQUAL_UINT32(1U, wakes);
 
     /* Held 1 to 2 ms, and let go as the line idles, with the board's pull up. */
@@ -600,14 +600,14 @@ static void test_dht22_reads_below_zero(void)
     init_rested(DHT_TYPE_DHT22);
 
     TEST_ASSERT_EQUAL(DHT_ERR_NONE, dht_read(&sensor));
-    TEST_ASSERT_EQUAL_UINT16(10000U, sensor.humidity);
-    TEST_ASSERT_EQUAL_INT16(-1010, sensor.temperature);
+    TEST_ASSERT_EQUAL_UINT16(10000U, sensor.data.humidity);
+    TEST_ASSERT_EQUAL_INT16(-1010, sensor.data.temperature);
 
     /* Every bit that can be set in the size. */
     dht22_says(0x3FFU, -0x7FF);
     TEST_ASSERT_EQUAL(DHT_ERR_NONE, dht_read(&sensor));
-    TEST_ASSERT_EQUAL_UINT16(10230U, sensor.humidity);
-    TEST_ASSERT_EQUAL_INT16(-20470, sensor.temperature);
+    TEST_ASSERT_EQUAL_UINT16(10230U, sensor.data.humidity);
+    TEST_ASSERT_EQUAL_INT16(-20470, sensor.data.temperature);
 }
 
 /*****************************************************************************************************/
@@ -620,16 +620,16 @@ static void dht11_reads(void)
 
     dht11_says(45U, 7U, 23U, 4U);
     TEST_ASSERT_EQUAL(DHT_ERR_NONE, dht_read(&sensor));
-    TEST_ASSERT_EQUAL_UINT16(4570U, sensor.humidity);
-    TEST_ASSERT_EQUAL_INT16(2340, sensor.temperature);
+    TEST_ASSERT_EQUAL_UINT16(4570U, sensor.data.humidity);
+    TEST_ASSERT_EQUAL_INT16(2340, sensor.data.temperature);
 
     /* Held 19 to 20 ms. */
     TEST_ASSERT_TRUE((held >= (19U * MS)) && (held <= (20U * MS) + 100U));
 
     dht11_says(30U, 0U, 2U, 0x85U);
     TEST_ASSERT_EQUAL(DHT_ERR_NONE, dht_read(&sensor));
-    TEST_ASSERT_EQUAL_UINT16(3000U, sensor.humidity);
-    TEST_ASSERT_EQUAL_INT16(-250, sensor.temperature);
+    TEST_ASSERT_EQUAL_UINT16(3000U, sensor.data.humidity);
+    TEST_ASSERT_EQUAL_INT16(-250, sensor.data.temperature);
 }
 
 static void test_dht11_reads(void)
@@ -649,15 +649,15 @@ static void test_a_wrong_checksum_keeps_the_values(void)
     dht22_says(400U, 200);
     answer[4]++;
     TEST_ASSERT_EQUAL(DHT_ERR_DATA, dht_read(&sensor));
-    TEST_ASSERT_EQUAL(DHT_ERR_DATA, sensor.result);
-    TEST_ASSERT_EQUAL_UINT16(6520U, sensor.humidity);
-    TEST_ASSERT_EQUAL_INT16(3510, sensor.temperature);
+    TEST_ASSERT_EQUAL(DHT_ERR_DATA, sensor.data.result);
+    TEST_ASSERT_EQUAL_UINT16(6520U, sensor.data.humidity);
+    TEST_ASSERT_EQUAL_INT16(3510, sensor.data.temperature);
 
     /* And the next good answer is read. */
     answer[4]--;
     TEST_ASSERT_EQUAL(DHT_ERR_NONE, dht_read(&sensor));
-    TEST_ASSERT_EQUAL_UINT16(4000U, sensor.humidity);
-    TEST_ASSERT_EQUAL_INT16(2000, sensor.temperature);
+    TEST_ASSERT_EQUAL_UINT16(4000U, sensor.data.humidity);
+    TEST_ASSERT_EQUAL_INT16(2000, sensor.data.temperature);
 }
 
 /*****************************************************************************************************/
@@ -670,8 +670,8 @@ static void no_sensor(void)
     init_rested(DHT_TYPE_DHT22);
 
     TEST_ASSERT_EQUAL(DHT_ERR_NO_DEVICE, dht_read(&sensor));
-    TEST_ASSERT_EQUAL_UINT16(0U, sensor.humidity);
-    TEST_ASSERT_EQUAL_INT16(0, sensor.temperature);
+    TEST_ASSERT_EQUAL_UINT16(0U, sensor.data.humidity);
+    TEST_ASSERT_EQUAL_INT16(0, sensor.data.temperature);
 
     /* Let go at low_since + held, and given up 9 to 10 ms later: ticks are
        whole ms. */
@@ -696,14 +696,14 @@ static void test_init_again_mid_job(void)
 
     TEST_ASSERT_EQUAL(DHT_ERR_NONE, dht_init(&sensor, &htim, &port, GPIO_PIN_5, DHT_TYPE_DHT22));
     TEST_ASSERT_FALSE(host_low);
-    TEST_ASSERT_EQUAL_UINT8(0U, sensor.step);
+    TEST_ASSERT_EQUAL_UINT8(0U, sensor.priv.step);
 
     /* The hold it cut short was too short, and the sensor did not answer it. */
     TEST_ASSERT_EQUAL_UINT32(1U, short_holds);
     short_holds = 0U;
     now += 3U * SECOND;
     TEST_ASSERT_EQUAL(DHT_ERR_NONE, dht_read(&sensor));
-    TEST_ASSERT_EQUAL_UINT16(6520U, sensor.humidity);
+    TEST_ASSERT_EQUAL_UINT16(6520U, sensor.data.humidity);
 }
 
 /*****************************************************************************************************/
@@ -716,7 +716,7 @@ static void test_an_answer_cut_short(void)
     init_rested(DHT_TYPE_DHT22);
 
     TEST_ASSERT_EQUAL(DHT_ERR_DATA, dht_read(&sensor));
-    TEST_ASSERT_EQUAL_UINT16(0U, sensor.humidity);
+    TEST_ASSERT_EQUAL_UINT16(0U, sensor.data.humidity);
 }
 
 /*****************************************************************************************************/
@@ -805,7 +805,7 @@ static void test_read_nb_moves_the_read_on(void)
     /* One read, ended once, and the values with it. */
     TEST_ASSERT_EQUAL(DHT_ERR_NONE, err);
     TEST_ASSERT_TRUE(calls > 1U);
-    TEST_ASSERT_EQUAL_UINT16(6520U, sensor.humidity);
+    TEST_ASSERT_EQUAL_UINT16(6520U, sensor.data.humidity);
     TEST_ASSERT_EQUAL_UINT32(1U, wakes);
 
     /* The call after starts the next read, which waits for the sensor's rest. */
@@ -823,7 +823,7 @@ static void test_read_ends_a_read_nb_under_way(void)
 
     TEST_ASSERT_EQUAL(DHT_ERR_BUSY, dht_read_nb(&sensor));
     TEST_ASSERT_EQUAL(DHT_ERR_NONE, dht_read(&sensor));
-    TEST_ASSERT_EQUAL_UINT16(6520U, sensor.humidity);
+    TEST_ASSERT_EQUAL_UINT16(6520U, sensor.data.humidity);
     TEST_ASSERT_EQUAL_UINT32(1U, wakes);
 }
 
@@ -894,8 +894,8 @@ static void any_clock(void)
             init_rested(DHT_TYPE_DHT22);
 
             TEST_ASSERT_EQUAL(DHT_ERR_NONE, dht_read(&sensor));
-            TEST_ASSERT_EQUAL_UINT16(9990U, sensor.humidity);
-            TEST_ASSERT_EQUAL_INT16(-3990, sensor.temperature);
+            TEST_ASSERT_EQUAL_UINT16(9990U, sensor.data.humidity);
+            TEST_ASSERT_EQUAL_INT16(-3990, sensor.data.temperature);
             tearDown();
         }
     }
@@ -927,8 +927,8 @@ static void test_a_glitch_after_the_answer(void)
     TEST_ASSERT_EQUAL_UINT32(2U + 84U + 2U, irqs);
 
     TEST_ASSERT_EQUAL(DHT_ERR_NONE, dht_read_nb(&sensor));
-    TEST_ASSERT_EQUAL_UINT16(6520U, sensor.humidity);
-    TEST_ASSERT_EQUAL_INT16(3510, sensor.temperature);
+    TEST_ASSERT_EQUAL_UINT16(6520U, sensor.data.humidity);
+    TEST_ASSERT_EQUAL_INT16(3510, sensor.data.temperature);
 }
 
 /*****************************************************************************************************/
@@ -942,9 +942,9 @@ static void test_an_edge_before_init(void)
     set_line(false, false);
 
     TEST_ASSERT_EQUAL_UINT32(2U, irqs);
-    TEST_ASSERT_EQUAL_UINT8(0U, sensor.falls);
-    TEST_ASSERT_EQUAL_UINT16(0U, sensor.rise);
-    TEST_ASSERT_EQUAL_UINT16(0U, sensor.fall);
+    TEST_ASSERT_EQUAL_UINT8(0U, sensor.priv.falls);
+    TEST_ASSERT_EQUAL_UINT16(0U, sensor.priv.rise);
+    TEST_ASSERT_EQUAL_UINT16(0U, sensor.priv.fall);
 }
 
 /*****************************************************************************************************/
@@ -997,7 +997,7 @@ static void test_null_pointers_are_caught_by_assert(void)
 
     TEST_ASSERT_EQUAL_UINT32(NULL_CALLS, asserts);
     TEST_ASSERT_EQUAL_UINT32(7U, tim.PSC);
-    TEST_ASSERT_EQUAL_PTR(&htim, sensor.htim);
+    TEST_ASSERT_EQUAL_PTR(&htim, sensor.priv.htim);
     TEST_ASSERT_EQUAL_UINT32(0U, wakes);
 }
 

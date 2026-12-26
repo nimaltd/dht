@@ -147,7 +147,7 @@ int main(void)
         /* Waits for the sensor's rest, so this reads every 2 seconds. */
         if (dht_read(&room) == DHT_ERR_NONE)
         {
-            show(room.temperature, room.humidity);   /* 2437 is 24.37 C, 4510 is 45.10 % */
+            show(room.data.temperature, room.data.humidity);   /* 2437 is 24.37 C, 4510 is 45.10 % */
         }
     }
 }
@@ -167,8 +167,8 @@ Pick the type by how the sensor talks:
 The values are in hundredths. To print them without floating point:
 
 ```c
-int t = room.temperature;
-int h = room.humidity;
+int t = room.data.temperature;
+int h = room.data.humidity;
 
 printf("%s%d.%02d C  %d.%02d %%\n", (t < 0) ? "-" : "", abs(t) / 100, abs(t) % 100, h / 100, h % 100);
 ```
@@ -212,7 +212,7 @@ while (1)
 
     if (err == DHT_ERR_NONE)
     {
-        show(room.temperature, room.humidity);
+        show(room.data.temperature, room.data.humidity);
     }
 
     /* The rest of your program. */
@@ -246,7 +246,7 @@ Start the RTOS first. With one set, call every function from a thread, `dht_init
 | Function | What it does |
 |---|---|
 | `dht_err_t dht_init(dht_t *handle, TIM_HandleTypeDef *htim, GPIO_TypeDef *port, uint16_t pin, dht_type_t type)` | Set up one sensor, and start the timer |
-| `dht_err_t dht_read(dht_t *handle)` | Read the sensor, after its rest, into `temperature` and `humidity` |
+| `dht_err_t dht_read(dht_t *handle)` | Read the sensor, after its rest, into `data` |
 | `dht_err_t dht_read_nb(dht_t *handle)` | The same a step at a time: `DHT_ERR_BUSY` until done. Returns at once |
 | `void dht_irq(dht_t *handle)` | Hand on the pin's EXTI interrupt |
 
@@ -254,9 +254,9 @@ What a `dht_t` holds for you to read:
 
 | Member | Is |
 |---|---|
-| `temperature` | Hundredths of a degree Celsius, from the last read that worked, 0 before |
-| `humidity` | Hundredths of a percent, from the last read that worked, 0 before |
-| `result` | How the last read ended |
+| `data.temperature` | Hundredths of a degree Celsius, from the last read that worked, 0 before |
+| `data.humidity` | Hundredths of a percent, from the last read that worked, 0 before |
+| `data.result` | How the last read ended |
 
 | Error | Means |
 |---|---|
@@ -306,8 +306,8 @@ Version 2 is kept as the release [v2.0.1](https://github.com/nimaltd/dht/release
 | `DHT_Type_DHT11` | `DHT_TYPE_DHT11` |
 | `DHT_Type_DHT12` | Not supported. Version 2 had the name and refused to read one |
 | `DHT_pinChangeCallBack(&dht)` | `dht_irq(&dht)` |
-| `DHT_readData(&dht, &t, &h)`, a `bool` and `float` values | `dht_read(&dht)`, a `dht_err_t`, then `dht.temperature` and `dht.humidity` in hundredths |
-| `dht.dataValid` | `dht.result == DHT_ERR_NONE` |
+| `DHT_readData(&dht, &t, &h)`, a `bool` and `float` values | `dht_read(&dht)`, a `dht_err_t`, then `dht.data.temperature` and `dht.data.humidity` in hundredths |
+| `dht.dataValid` | `dht.data.result == DHT_ERR_NONE` |
 | `dhtConf.h`, `_DHT_USE_FREERTOS` | `OSAL_RTOS` in `osal_config.h` |
 
 Three faults of version 2 may have shaped your code: a DHT22 set up as `DHT_Type_DHT22` never read, every read set the timer's counter to 0, so two sensors could not share it, and `DHT_init()` waited 2 seconds from power up even for a DHT11. The [changelog](CHANGELOG.md) lists all that is fixed.

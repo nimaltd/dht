@@ -67,26 +67,46 @@ typedef enum
 
 /*****************************************************************************************************/
 /**
+ * @brief What the last read brought.
+ */
+typedef struct
+{
+    int16_t   temperature; /**< Hundredths of a degree Celsius: 2437 is 24.37.    */
+    uint16_t  humidity;    /**< Hundredths of a percent: 4510 is 45.10 %.         */
+    dht_err_t result;      /**< How the last read ended. Not NONE, and the values
+                                are still the ones before.                        */
+
+} dht_data_t;
+
+/*****************************************************************************************************/
+/**
+ * @brief What the library keeps for itself. Not yours to read or to change.
+ */
+typedef struct
+{
+    TIM_HandleTypeDef *htim; /**< The free running timer, NULL until dht_init() works. */
+    GPIO_TypeDef      *port; /**< The pin's port.                                      */
+    uint16_t          pin;   /**< The pin, a GPIO_PIN_ value.                          */
+    uint8_t           type;  /**< A dht_type_t.                                        */
+    __IO uint8_t      step;  /**< Where the read is.                                   */
+    uint32_t          start; /**< The HAL_GetTick() the step began at.                 */
+    uint32_t          last;  /**< The HAL_GetTick() the last read began at.            */
+    __IO uint64_t     bits;  /**< The bits as they come, the last 40 are the answer.   */
+    __IO uint16_t     rise;  /**< The timer count at the last rising edge.             */
+    __IO uint16_t     fall;  /**< The timer count at the last falling edge.            */
+    __IO uint16_t     low;   /**< How long the line was low before the last rise.      */
+    __IO uint8_t      falls; /**< Falling edges since the line was let go.             */
+
+} dht_priv_t;
+
+/*****************************************************************************************************/
+/**
  * @brief One sensor. Declare one per sensor and hand it to dht_init().
  */
 typedef struct
 {
-    TIM_HandleTypeDef *htim;        /**< The free running timer, NULL until dht_init() works. */
-    GPIO_TypeDef      *port;        /**< The pin's port.                                      */
-    uint16_t          pin;          /**< The pin, a GPIO_PIN_ value.                          */
-    uint8_t           type;         /**< A dht_type_t.                                        */
-    __IO uint8_t      step;         /**< Where the read is.                                   */
-    uint32_t          start;        /**< The HAL_GetTick() the step began at.                 */
-    uint32_t          last;         /**< The HAL_GetTick() the last read began at.            */
-    __IO uint64_t     bits;         /**< The bits as they come, the last 40 are the answer.   */
-    __IO uint16_t     rise;         /**< The timer count at the last rising edge.             */
-    __IO uint16_t     fall;         /**< The timer count at the last falling edge.            */
-    __IO uint16_t     low;          /**< How long the line was low before the last rise.      */
-    __IO uint8_t      falls;        /**< Falling edges since the line was let go.             */
-    int16_t           temperature;  /**< Hundredths of a degree Celsius: 2437 is 24.37.       */
-    uint16_t          humidity;     /**< Hundredths of a percent: 4510 is 45.10 %.            */
-    dht_err_t         result;       /**< How the last read ended. Not NONE, and the values
-                                         are still the ones before.                           */
+    dht_data_t data; /**< What the last read brought, for you to read. */
+    dht_priv_t priv; /**< The library's own.                           */
 
 } dht_t;
 

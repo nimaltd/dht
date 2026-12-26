@@ -104,20 +104,20 @@ dht_err_t dht_init(dht_t *handle, TIM_HandleTypeDef *htim, GPIO_TypeDef *port, u
     assert_param(port != NULL);
 
     /* Not set up until it has worked. */
-    handle->htim = NULL;
+    handle->priv.htim = NULL;
 
     if ((type == DHT_TYPE_DHT11) || (type == DHT_TYPE_DHT22))
     {
-        handle->port        = port;
-        handle->pin         = pin;
-        handle->type        = (uint8_t)type;
-        handle->step        = (uint8_t)DHT_STEP_IDLE;
-        handle->temperature = 0;
-        handle->humidity    = 0U;
-        handle->result      = DHT_ERR_NONE;
+        handle->priv.port        = port;
+        handle->priv.pin         = pin;
+        handle->priv.type        = (uint8_t)type;
+        handle->priv.step        = (uint8_t)DHT_STEP_IDLE;
+        handle->data.temperature = 0;
+        handle->data.humidity    = 0U;
+        handle->data.result      = DHT_ERR_NONE;
 
         /* The sensor's rest counts from power up, where HAL_GetTick() starts. */
-        handle->last = 0U;
+        handle->priv.last = 0U;
 
         /* Free running, as fast as the timer's clock goes. A bit is read by
            comparing its high with the low before it, so the clock's frequency
@@ -132,8 +132,8 @@ dht_err_t dht_init(dht_t *handle, TIM_HandleTypeDef *htim, GPIO_TypeDef *port, u
         /* The line idles high, through the board's pull up. */
         dht_pin(handle, GPIO_MODE_IT_RISING_FALLING);
 
-        handle->htim = htim;
-        err          = DHT_ERR_NONE;
+        handle->priv.htim = htim;
+        err               = DHT_ERR_NONE;
     }
 
     return err;
@@ -176,12 +176,12 @@ dht_err_t dht_read_nb(dht_t *handle)
 
     assert_param(handle != NULL);
 
-    if (handle->htim != NULL)
+    if (handle->priv.htim != NULL)
     {
         /* A call with no read under way starts one. */
-        if (handle->step == (uint8_t)DHT_STEP_IDLE)
+        if (handle->priv.step == (uint8_t)DHT_STEP_IDLE)
         {
-            handle->step = (uint8_t)DHT_STEP_REST;
+            handle->priv.step = (uint8_t)DHT_STEP_REST;
         }
 
         /* Called late, the line is held low longer. A DHT11 takes that, the
@@ -189,7 +189,7 @@ dht_err_t dht_read_nb(dht_t *handle)
            15 ms wants dht_read(). */
         dht_step(handle);
 
-        err = (handle->step == (uint8_t)DHT_STEP_IDLE) ? handle->result : DHT_ERR_BUSY;
+        err = (handle->priv.step == (uint8_t)DHT_STEP_IDLE) ? handle->data.result : DHT_ERR_BUSY;
     }
 
     return err;
@@ -209,23 +209,23 @@ void dht_irq(dht_t *handle)
     assert_param(handle != NULL);
 
     /* Edges outside an answer are the library's own, or noise. */
-    if ((handle->step == (uint8_t)DHT_STEP_RECEIVE) && (handle->falls < DHT_FALLS))
+    if ((handle->priv.step == (uint8_t)DHT_STEP_RECEIVE) && (handle->priv.falls < DHT_FALLS))
     {
-        uint16_t now = (uint16_t)handle->htim->Instance->CNT;
+        uint16_t now = (uint16_t)handle->priv.htim->Instance->CNT;
 
-        if (HAL_GPIO_ReadPin(handle->port, handle->pin) == GPIO_PIN_SET)
+        if (HAL_GPIO_ReadPin(handle->priv.port, handle->priv.pin) == GPIO_PIN_SET)
         {
-            handle->low  = (uint16_t)(now - handle->fall);
-            handle->rise = now;
+            handle->priv.low  = (uint16_t)(now - handle->priv.fall);
+            handle->priv.rise = now;
         }
         else
         {
             /* A bit is a low of 50 us, then a high of 26 for a 0 or 70 for a 1:
                a high longer than its low is a 1, whatever the timer's clock. */
-            handle->bits  = (handle->bits << 1U) |
-                            (((uint16_t)(now - handle->rise) > handle->low) ? 1U : 0U);
-            handle->fall  = now;
-            handle->falls = handle->falls + 1U;
+            handle->priv.bits  = (handle->priv.bits << 1U) |
+                                 (((uint16_t)(now - handle->priv.rise) > handle->priv.low) ? 1U : 0U);
+            handle->priv.fall  = now;
+            handle->priv.falls = handle->priv.falls + 1U;
         }
     }
 }
@@ -246,32 +246,32 @@ static void dht_step(dht_t *handle)
 {
     uint32_t now = HAL_GetTick();
 
-    switch ((dht_step_t)handle->step)
+    switch ((dht_step_t)handle->priv.step)
     {
         case DHT_STEP_REST:
             /* A sensor read too soon answers with the reading before, or not at
                all. More ticks than the rest, since two ticks 2000 apart can be
                only 1999.001 ms apart. */
-            if ((now - handle->last) > ((handle->type == (uint8_t)DHT_TYPE_DHT11) ?
+            if ((now - handle->priv.last) > ((handle->priv.type == (uint8_t)DHT_TYPE_DHT11) ?
                                             DHT_REST_DHT11_MS : DHT_REST_DHT22_MS))
             {
                 /* The line low wakes the sensor, and it measures. */
-                HAL_GPIO_WritePin(handle->port, handle->pin, GPIO_PIN_RESET);
+                HAL_GPIO_WritePin(handle->priv.port, handle->priv.pin, GPIO_PIN_RESET);
                 dht_pin(handle, GPIO_MODE_OUTPUT_OD);
-                handle->last  = now;
-                handle->start = now;
-                handle->step  = (uint8_t)DHT_STEP_START;
+                handle->priv.last  = now;
+                handle->priv.start = now;
+                handle->priv.step  = (uint8_t)DHT_STEP_START;
             }
             break;
 
         case DHT_STEP_START:
-            if ((now - handle->start) >= ((handle->type == (uint8_t)DHT_TYPE_DHT11) ?
+            if ((now - handle->priv.start) >= ((handle->priv.type == (uint8_t)DHT_TYPE_DHT11) ?
                                               DHT_START_DHT11_MS : DHT_START_DHT22_MS))
             {
                 /* Counted before the line goes, so dht_irq() takes every edge. */
-                handle->falls = 0U;
-                handle->start = now;
-                handle->step  = (uint8_t)DHT_STEP_RECEIVE;
+                handle->priv.falls = 0U;
+                handle->priv.start = now;
+                handle->priv.step  = (uint8_t)DHT_STEP_RECEIVE;
 
                 /* Let go: the pull up takes the line high, and the sensor answers. */
                 dht_pin(handle, GPIO_MODE_IT_RISING_FALLING);
@@ -279,16 +279,16 @@ static void dht_step(dht_t *handle)
             break;
 
         case DHT_STEP_RECEIVE:
-            if (handle->falls >= DHT_FALLS)
+            if (handle->priv.falls >= DHT_FALLS)
             {
-                handle->result = dht_decode(handle);
-                handle->step   = (uint8_t)DHT_STEP_IDLE;
+                handle->data.result = dht_decode(handle);
+                handle->priv.step   = (uint8_t)DHT_STEP_IDLE;
             }
-            else if ((now - handle->start) >= DHT_ANSWER_MS)
+            else if ((now - handle->priv.start) >= DHT_ANSWER_MS)
             {
                 /* No edge at all is no sensor, a few are a damaged answer. */
-                handle->result = (handle->falls == 0U) ? DHT_ERR_NO_DEVICE : DHT_ERR_DATA;
-                handle->step   = (uint8_t)DHT_STEP_IDLE;
+                handle->data.result = (handle->priv.falls == 0U) ? DHT_ERR_NO_DEVICE : DHT_ERR_DATA;
+                handle->priv.step   = (uint8_t)DHT_STEP_IDLE;
             }
             else
             {
@@ -314,13 +314,13 @@ static void dht_pin(const dht_t *handle, uint32_t mode)
 {
     GPIO_InitTypeDef init = {0};
 
-    init.Pin   = handle->pin;
+    init.Pin   = handle->priv.pin;
     init.Mode  = mode;
     /* The internal one stays off: a 5 V tolerant pin may go over VDD only
        without it, and the sensor on 5 V pulls up to 5 V. */
     init.Pull  = GPIO_NOPULL;
     init.Speed = GPIO_SPEED_FREQ_LOW;
-    HAL_GPIO_Init(handle->port, &init);
+    HAL_GPIO_Init(handle->priv.port, &init);
 }
 
 /*****************************************************************************************************/
@@ -333,7 +333,7 @@ static void dht_pin(const dht_t *handle, uint32_t mode)
 static dht_err_t dht_decode(dht_t *handle)
 {
     dht_err_t err  = DHT_ERR_DATA;
-    uint64_t  bits = handle->bits;
+    uint64_t  bits = handle->priv.bits;
     uint8_t   byte[5];
     int32_t   temperature;
     uint8_t   i;
@@ -346,12 +346,12 @@ static dht_err_t dht_decode(dht_t *handle)
 
     if ((uint8_t)(byte[0] + byte[1] + byte[2] + byte[3]) == byte[4])
     {
-        if (handle->type == (uint8_t)DHT_TYPE_DHT11)
+        if (handle->priv.type == (uint8_t)DHT_TYPE_DHT11)
         {
             /* Whole and tenths in a byte each. Bit 7 of the tenths is the sign,
                on the parts that go below 0. */
-            handle->humidity = (uint16_t)(((uint32_t)byte[0] * 100U) + ((uint32_t)byte[1] * 10U));
-            temperature      = ((int32_t)byte[2] * 100) + ((int32_t)(byte[3] & 0x7FU) * 10);
+            handle->data.humidity = (uint16_t)(((uint32_t)byte[0] * 100U) + ((uint32_t)byte[1] * 10U));
+            temperature           = ((int32_t)byte[2] * 100) + ((int32_t)(byte[3] & 0x7FU) * 10);
 
             if ((byte[3] & 0x80U) != 0U)
             {
@@ -361,8 +361,8 @@ static dht_err_t dht_decode(dht_t *handle)
         else
         {
             /* Tenths in 16 bits each. Bit 15 of the temperature is its sign. */
-            handle->humidity = (uint16_t)((((uint32_t)byte[0] << 8) | byte[1]) * 10U);
-            temperature      = ((((int32_t)byte[2] & 0x7F) << 8) | (int32_t)byte[3]) * 10;
+            handle->data.humidity = (uint16_t)((((uint32_t)byte[0] << 8) | byte[1]) * 10U);
+            temperature           = ((((int32_t)byte[2] & 0x7F) << 8) | (int32_t)byte[3]) * 10;
 
             if ((byte[2] & 0x80U) != 0U)
             {
@@ -370,8 +370,8 @@ static dht_err_t dht_decode(dht_t *handle)
             }
         }
 
-        handle->temperature = (int16_t)temperature;
-        err                 = DHT_ERR_NONE;
+        handle->data.temperature = (int16_t)temperature;
+        err                      = DHT_ERR_NONE;
     }
 
     return err;

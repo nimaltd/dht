@@ -28,6 +28,8 @@ Written anew. The [README](README.md) lists every old call with its new one, und
   apart.
 - The bits are taken as they come, with no buffer of 84 bytes in every handle. A
   handle is 48 bytes.
+- **What the handle holds is in groups**: the last reading in `data`, so
+  `dht.data.temperature`, and what the library keeps for itself in `priv`.
 - The licence is Apache 2.0. It was GPL 3.
 
 ### Fixed
